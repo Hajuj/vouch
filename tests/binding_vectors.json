@@ -1,0 +1,71 @@
+{
+  "binding_version": 1,
+  "vectors": [
+    {
+      "name": "spec-example",
+      "media_hex": "000102030405060708090a0b0c0d0e0f",
+      "lat": 37.774929,
+      "lon": -122.419416,
+      "captured_at": "2026-04-25T14:30:00Z",
+      "captured_at_unix_ms": 1777127400000,
+      "heading": 90.0,
+      "canonical": "37.774929:-122.419416:2026-04-25T14:30:00Z:90.00",
+      "sha256": "572654fc64d671802cbeacca8bca42f70c06ba5ccf421e553b8de483912228dc"
+    },
+    {
+      "name": "negative-coords",
+      "media_hex": "ffd8ffe0766f7563682d746573742d6d65646961",
+      "lat": -33.856784,
+      "lon": 151.215297,
+      "captured_at": "2026-01-02T03:04:05Z",
+      "captured_at_unix_ms": 1767323045000,
+      "heading": 271.5,
+      "canonical": "-33.856784:151.215297:2026-01-02T03:04:05Z:271.50",
+      "sha256": "8948a3d1d4f81f3cc8815892d74b1195cf134871e68c6f6a201bcfdef3bdec07"
+    },
+    {
+      "name": "fractional-seconds-truncate",
+      "media_hex": "6672616d652d30303031",
+      "lat": 0.0,
+      "lon": 0.0,
+      "captured_at": "2026-01-01T00:00:59.999000Z",
+      "captured_at_unix_ms": 1767225659999,
+      "heading": 0.0,
+      "canonical": "0.000000:0.000000:2026-01-01T00:00:59Z:0.00",
+      "sha256": "62e304242cab1dd71ff15b6606c1c133c17d753737750ab41852bc70f111addc"
+    },
+    {
+      "name": "heading-tie-0.125",
+      "media_hex": "746965",
+      "lat": 1.0,
+      "lon": 2.0,
+      "captured_at": "2025-12-31T23:59:59Z",
+      "captured_at_unix_ms": 1767225599000,
+      "heading": 0.125,
+      "canonical": "1.000000:2.000000:2025-12-31T23:59:59Z:0.12",
+      "sha256": "726ec3a168967473e64ad1f56ff7e8867224a3f8e77c6744b4730bb0ab882542"
+    },
+    {
+      "name": "heading-near-360",
+      "media_hex": "77726170",
+      "lat": 48.1,
+      "lon": 11.6,
+      "captured_at": "2026-06-01T12:00:00Z",
+      "captured_at_unix_ms": 1780315200000,
+      "heading": 359.996,
+      "canonical": "48.100000:11.600000:2026-06-01T12:00:00Z:360.00",
+      "sha256": "df9b387a69c9b7e7ba51a7c8e8986c1839ebf2dc36db9dc49c0aed94265685da"
+    },
+    {
+      "name": "empty-media",
+      "media_hex": "",
+      "lat": 12.3456785,
+      "lon": -98.7654325,
+      "captured_at": "2026-04-25T00:00:00Z",
+      "captured_at_unix_ms": 1777075200000,
+      "heading": 180.0,
+      "canonical": "12.345678:-98.765433:2026-04-25T00:00:00Z:180.00",
+      "sha256": "2775a8424e88b9c03b5a9897ba46cca2f8a43a53d49b7ff30c84d69147fd4b20"
+    }
+  ]
+}

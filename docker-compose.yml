@@ -1,0 +1,62 @@
+name: vouch
+
+x-app: &app
+  build: .
+  image: vouch-server:local
+  env_file: .env
+  environment:
+    POSTGRES_HOST: db
+    POSTGRES_PORT: "5432"
+    REDIS_URL: redis://redis:6379/0
+    STORAGE_ROOT: /data/storage
+    RECON_WORKDIR: /data/work
+  volumes:
+    - storage:/data/storage
+
+services:
+  db:
+    image: postgis/postgis:16-3.5
+    platform: linux/amd64
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-vouch}
+      POSTGRES_USER: ${POSTGRES_USER:-vouch}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env and set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # TCP, not the socket: during first-boot init the server only listens on the socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  redis:
+    image: redis:7-alpine
+
+  api:
+    <<: *app
+    restart: unless-stopped
+    command: sh -c "alembic upgrade head && uvicorn vouch_server.main:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  worker:
+    <<: *app
+    restart: unless-stopped
+    command: celery -A vouch_server.tasks worker --loglevel=info --concurrency=1 -Q reconstruction
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      api:
+        condition: service_started
+
+volumes:
+  pgdata:
+  storage:

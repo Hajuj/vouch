@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Vouch viewer</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0b0f; color: #ddd;
+    font: 12px/1.5 system-ui, sans-serif; }
+  .panel { position: absolute; z-index: 10; background: rgba(0,0,0,.6); border-radius: 6px; padding: 10px 14px; }
+  #info { top: 12px; left: 12px; max-width: 340px; }
+  #info h1 { margin: 0 0 4px; font-size: 13px; }
+  #controls { top: 12px; right: 12px; min-width: 210px; }
+  #controls label { display: block; margin: 3px 0; cursor: pointer; }
+  #tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+  #tabs button { flex: 1; padding: 4px 8px; border: 1px solid #444; background: #1a1a1a; color: #aaa; border-radius: 4px; cursor: pointer; }
+  #tabs button.active { background: #2a5fff; color: #fff; border-color: #2a5fff; }
+  #tabs button:disabled { opacity: .35; cursor: default; }
+  #legend div { display: flex; align-items: center; gap: 6px; }
+  #legend span.sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  #status { bottom: 12px; left: 12px; color: #999; }
+  #three, #splat { position: absolute; inset: 0; }
+  #splat { display: none; }
+  select { background: #1a1a1a; color: #ddd; border: 1px solid #444; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div id="three"></div>
+<div id="splat"></div>
+<div id="info" class="panel">
+  <h1>Vouch viewer</h1>
+  <div>Sparse cloud + camera frustums (one colour per device), or a Gaussian splat.</div>
+  <div style="color:#888;margin-top:4px">Drag to orbit · scroll to zoom · right-drag to pan</div>
+  <div id="legend" style="margin-top:8px"></div>
+</div>
+<div id="controls" class="panel">
+  <div id="tabs">
+    <button id="tab-sparse" class="active">Sparse cloud</button>
+    <button id="tab-splat">Splat</button>
+  </div>
+  <label><input type="checkbox" id="show-frustums" checked> Camera frustums</label>
+  <label><input type="checkbox" id="show-grid" checked> Axes &amp; grid</label>
+  <label>Sub-model <select id="model-filter"></select></label>
+  <label>Point size <input type="range" id="point-size" min="0.5" max="8" step="0.1" value="2"></label>
+  <label>Frustum size <input type="range" id="frustum-size" min="0.2" max="4" step="0.1" value="1"></label>
+</div>
+<div id="status" class="panel">loading…</div>
+
+<!-- Pinned versions; GaussianSplats3D is MIT-licensed (https://github.com/mkkellogg/GaussianSplats3D). -->
+<script type="importmap">
+{ "imports": {
+    "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/",
+    "gaussian-splats-3d": "https://unpkg.com/@mkkellogg/gaussian-splats-3d@0.4.4/build/gaussian-splats-3d.module.js"
+} }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { PLYLoader } from "three/addons/loaders/PLYLoader.js";
+
+// Sources: ?ply=…&frustums=…&splat=…  or  ?api=http://localhost:8000&scene=<id>
+const params = new URLSearchParams(location.search);
+const statusEl = document.getElementById("status");
+const setStatus = (m) => { statusEl.textContent = m; };
+const PALETTE = [0xff6347, 0x41a0ff, 0x50dc78, 0xffc43d, 0xbe78ff, 0xff78c8, 0x00d2d2, 0xf0f0f0];
+
+async function resolveSources() {
+  const src = { ply: params.get("ply"), frustums: params.get("frustums"), splat: params.get("splat") };
+  if (params.get("api") && params.get("scene")) {
+    const api = params.get("api").replace(/\/$/, "");
+    const scene = await (await fetch(`${api}/scenes/${params.get("scene")}`)).json();
+    if (scene.status !== "complete") throw new Error(`scene status: ${scene.status}${scene.error ? " — " + scene.error : ""}`);
+    src.ply = src.ply || scene.sparse_ply_url;
+    src.frustums = src.frustums || scene.frustums_url;
+  }
+  return src;
+}
+
+// ── sparse cloud + frustums (three.js) ─────────────────────────────────────
+const container = document.getElementById("three");
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0b0f);
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.001, 5000);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+container.appendChild(renderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+const world = new THREE.Group();        // recentred content
+scene.add(world);
+const helpers = new THREE.Group();
+scene.add(helpers);
+let cloud = null, frustumGroups = [], extent = 10;
+
+function buildFrustums(data) {
+  const devices = [...new Set(data.cameras.map((c) => c.device))].sort();
+  const colour = Object.fromEntries(devices.map((d, i) => [d, PALETTE[i % PALETTE.length]]));
+  const models = [...new Set(data.cameras.map((c) => String(c.model ?? "0")))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const legend = document.getElementById("legend");
+  legend.innerHTML = devices.map((d) => {
+    const n = data.cameras.filter((c) => c.device === d).length;
+    return `<div><span class="sw" style="background:#${colour[d].toString(16).padStart(6, "0")}"></span>${d}: ${n} cameras</div>`;
+  }).join("");
+  const select = document.getElementById("model-filter");
+  select.innerHTML = `<option value="*">all (${models.length})</option>` + models.map((m) => {
+    const n = data.cameras.filter((c) => String(c.model ?? "0") === m).length;
+    return `<option value="${m}">${m} (${n} cameras)</option>`;
+  }).join("");
+  for (const cam of data.cameras) {
+    const s = 1;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([
+      0, 0, 0, -s, -0.75 * s, 1.5 * s, s, -0.75 * s, 1.5 * s, s, 0.75 * s, 1.5 * s, -s, 0.75 * s, 1.5 * s]), 3));
+    geo.setIndex([0, 1, 0, 2, 0, 3, 0, 4, 1, 2, 2, 3, 3, 4, 4, 1]);
+    const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: colour[cam.device] }));
+    const r = cam.rotation, p = cam.position;
+    const m = new THREE.Matrix4().set(r[0], r[1], r[2], p[0], r[3], r[4], r[5], p[1], r[6], r[7], r[8], p[2], 0, 0, 0, 1);
+    lines.matrixAutoUpdate = false;
+    lines.userData = { base: m, model: String(cam.model ?? "0") };
+    world.add(lines);
+    frustumGroups.push(lines);
+  }
+  applyFrustumScale();
+}
+
+function applyFrustumScale() {
+  const k = Number(document.getElementById("frustum-size").value) * 0.012 * extent;
+  for (const f of frustumGroups) f.matrix.copy(f.userData.base).multiply(new THREE.Matrix4().makeScale(k, k, k));
+}
+
+function robustBounds(positions) {
+  // Median centre and 2-98th percentile extent; SfM clouds have far outliers that skew a bounding box.
+  const n = positions.count, step = Math.max(1, Math.floor(n / 20000));
+  const axes = [[], [], []];
+  for (let i = 0; i < n; i += step) for (let k = 0; k < 3; k++) axes[k].push(positions.getComponent(i, k));
+  const q = (arr, p) => arr[Math.min(arr.length - 1, Math.floor(p * (arr.length - 1)))];
+  const center = new THREE.Vector3(), size = new THREE.Vector3();
+  axes.forEach((a, k) => { a.sort((x, y) => x - y); center.setComponent(k, q(a, 0.5)); size.setComponent(k, q(a, 0.98) - q(a, 0.02)); });
+  return { center, size };
+}
+
+function frameCloud(geometry) {
+  const { center, size } = robustBounds(geometry.attributes.position);
+  extent = Math.max(size.x, size.y, size.z) || 1;
+  world.position.copy(center).multiplyScalar(-1);
+  camera.position.set(extent * 0.6, -extent * 0.5, -extent * 0.7);  // COLMAP frames are y-down
+  camera.up.set(0, -1, 0);
+  controls.target.set(0, 0, 0);
+  controls.update();
+  const grid = new THREE.GridHelper(extent * 2, 40, 0x444444, 0x222222);
+  grid.rotation.x = Math.PI;  // y-down
+  helpers.add(grid, new THREE.AxesHelper(extent * 0.2));
+}
+
+async function loadSparse(src) {
+  if (!src.ply) { setStatus("no point cloud given (?ply=…)"); return; }
+  setStatus("loading point cloud…");
+  const geometry = await new PLYLoader().loadAsync(src.ply);
+  const hasColour = geometry.hasAttribute("color");
+  cloud = new THREE.Points(geometry, new THREE.PointsMaterial({
+    size: 2, sizeAttenuation: false, vertexColors: hasColour, color: hasColour ? 0xffffff : 0x88ccff }));
+  world.add(cloud);
+  frameCloud(geometry);
+  if (src.frustums) buildFrustums(await (await fetch(src.frustums)).json());
+  setStatus(`${geometry.attributes.position.count.toLocaleString()} points · ${frustumGroups.length} cameras`);
+}
+
+// ── Gaussian splat (GaussianSplats3D) ────────────────────────────────────
+let splatViewer = null;
+async function showSplat(url) {
+  document.getElementById("three").style.display = "none";
+  document.getElementById("splat").style.display = "block";
+  if (splatViewer) return;
+  setStatus("loading Gaussian splat…");
+  const GS = await import("gaussian-splats-3d");
+  splatViewer = new GS.Viewer({
+    rootElement: document.getElementById("splat"), cameraUp: [0, -1, 0],
+    initialCameraPosition: [0, -3, 6], initialCameraLookAt: [0, 0, 0], sharedMemoryForWorkers: false,
+  });
+  await splatViewer.addSplatScene(url, { splatAlphaRemovalThreshold: 5, showLoadingUI: true });
+  splatViewer.start();
+  setStatus("splat loaded");
+}
+function showSparse() {
+  document.getElementById("splat").style.display = "none";
+  document.getElementById("three").style.display = "block";
+}
+
+// ── UI ───────────────────────────────────────────────────────────────────
+const tabSparse = document.getElementById("tab-sparse"), tabSplat = document.getElementById("tab-splat");
+document.getElementById("show-frustums").onchange = (e) => frustumGroups.forEach((f) => (f.visible = e.target.checked));
+document.getElementById("show-grid").onchange = (e) => (helpers.visible = e.target.checked);
+document.getElementById("point-size").oninput = (e) => cloud && (cloud.material.size = Number(e.target.value));
+document.getElementById("frustum-size").oninput = applyFrustumScale;
+document.getElementById("model-filter").onchange = (e) => {
+  const v = e.target.value;
+  frustumGroups.forEach((f) => (f.visible = document.getElementById("show-frustums").checked && (v === "*" || f.userData.model === v)));
+};
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
+});
+(function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, camera); })();
+
+try {
+  const src = await resolveSources();
+  tabSplat.disabled = !src.splat;
+  tabSparse.onclick = () => { tabSparse.classList.add("active"); tabSplat.classList.remove("active"); showSparse(); };
+  tabSplat.onclick = () => {
+    if (!src.splat) return;
+    tabSplat.classList.add("active"); tabSparse.classList.remove("active");
+    showSplat(src.splat).catch((e) => setStatus("splat failed: " + e.message));
+  };
+  if (src.ply) await loadSparse(src);
+  else if (src.splat) tabSplat.onclick();
+  else setStatus("nothing to show: pass ?ply=…&frustums=… or ?api=…&scene=…");
+} catch (e) {
+  setStatus("error: " + e.message);
+  console.error(e);
+}
+</script>
+</body>
+</html>

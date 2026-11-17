@@ -1,0 +1,48 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Datasets, captures, reconstructions, weights: never committed
+data/
+outputs/
+*.ply
+*.splat
+*.glb
+*.ckpt
+*.pt
+*.pth
+*.safetensors
+*.bin
+*.db
+*.db-shm
+*.db-wal
+*.zip
+*.tar
+*.7z
+*.mp4
+*.mov
+*.MOV
+*.heic
+*.HEIC
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
+
+# Swift build products
+clients/swift/.build/
+clients/swift/vector-check
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
