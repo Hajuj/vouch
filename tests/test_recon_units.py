@@ -12,7 +12,7 @@ from vouch_recon.colmap import Colmap
 from vouch_recon.export import frustums, merge_ply, write_points_ply
 from vouch_recon.model import SparseModel, quat_to_rotation
 from vouch_recon.pairs import ImageRecord, device_from_name, sequential_pairs, time_window_pairs, write_pairs
-from vouch_recon.render import read_ply, render
+from vouch_recon.render import load_cameras, read_ply, render
 from vouch_recon.splat import build_command
 
 
@@ -111,6 +111,20 @@ def test_render_draws_points_and_frustums(tmp_path):
 
     pix = np.asarray(Image.open(out))
     assert (pix != pix[0, 0]).any(axis=2).sum() > 200
+
+
+def test_committed_demo_sample_matches_its_metrics():
+    sample = Path(__file__).resolve().parents[1] / "docs" / "demo"
+    pts, rgb = read_ply(sample / "sparse.ply")
+    metrics = json.loads((sample / "eval.json").read_text())
+    largest = max(metrics["sub_models"], key=metrics["sub_models"].get)
+    cams = [c for c in load_cameras(sample / "frustums.json") if c["model"] == largest]
+    per_device = {}
+    for c in cams:
+        per_device[c["device"]] = per_device.get(c["device"], 0) + 1
+    assert rgb is not None and len(pts) == metrics["largest_sub_model"]["points"]
+    assert len(cams) == metrics["largest_sub_model"]["registered_images"]
+    assert per_device == metrics["largest_sub_model"]["images_per_device"]
 
 
 # -- COLMAP option detection --------------------------------------------------------

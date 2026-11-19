@@ -3,10 +3,12 @@
 .env.*
 !.env.example
 
-# Datasets, captures, reconstructions, weights: never committed
+# Datasets, captures, reconstructions, weights: not committed, except docs/demo/
+# (one small demo output, so the viewer works without the dataset download)
 data/
 outputs/
 *.ply
+!docs/demo/*.ply
 *.splat
 *.glb
 *.ckpt

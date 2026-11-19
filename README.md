@@ -4,8 +4,8 @@ Vouch takes images from many independent capture devices and turns them into mul
 
 This repository is a curated rewrite of the April 2026 hackathon code ([Context](#context)); the TUM VI demo and server tests were run in November 2026.
 
-![Two-camera demo: one consistent reconstruction, frustums coloured by device](docs/img/demo_two_cameras.png)
-*Public two-camera sequence (TUM VI room4, CC BY 4.0), reconstructed by this repo's pipeline: 146 of 154 images from two devices registered in one model. Points coloured by height; frustums by device.*
+![Two-camera demo: the reconstruction with one frustum per registered image, then each input frame next to its estimated pose](docs/img/demo_two_cameras.gif)
+*Public two-camera sequence (TUM VI room4, CC BY 4.0) through this repo's pipeline: 146 of 154 images from two devices registered in one model. The animation opens on the finished model (points coloured by height, frustums by device) and orbits it. It then replays the input frames in capture order, each next to the pose estimated for it; frames that did not register are dimmed. The model itself is in [docs/demo](docs/demo/) and opens in the viewer without the dataset download (see [How to run](#how-to-run)).*
 
 ## Architecture
 
@@ -51,7 +51,7 @@ flowchart LR
 | Live updates: WebSocket per scene and a global stream | `src/vouch_server/live.py` | Tested: scene subscribers receive new captures |
 | Reconstruction queue: scenes → Celery/Redis → worker; per-scene camera options | `src/vouch_server/tasks.py` | Runs end-to-end on the demo data in Docker (below) |
 | SfM orchestration around COLMAP: per-device intrinsics, sequential + cross-device time-window pairs (or sequential/exhaustive matchers), multi-model summary, option names adapted to the installed COLMAP | `src/vouch_recon/` | Tested with COLMAP 4.0.3 (local) and 3.10 (worker image) |
-| Pose export (`frustums.json`), point export, still renderer | `src/vouch_recon/export.py`, `render.py` | |
+| Pose export (`frustums.json`), point export, still and animation renderer | `src/vouch_recon/export.py`, `render.py`, `scripts/make_demo_gif.py` | |
 | Hand-off to an external 3D Gaussian Splatting trainer (undistorted COLMAP scene + configurable command) | `src/vouch_recon/splat.py` | Command building is unit-tested; training itself is not run here (needs CUDA) |
 | Viewer: sparse cloud + per-device frustums + sub-model filter; Gaussian-splat mode | `viewer/index.html` | |
 | Evaluation against motion-capture ground truth | `scripts/eval_tumvi.py` | Numbers below |
@@ -73,7 +73,7 @@ COLMAP's multi-threaded steps make repeated runs differ slightly, so each value 
 | Mean reprojection error | 0.47 px | 0.57–0.80 px |
 | Time | under 30 s for the full script, excluding the download | 30–55 s from queued to complete |
 
-Against the ground truth (local runs, `outputs/demo/eval.json`). SfM has no metric scale and an arbitrary world frame, so `scripts/eval_tumvi.py` first aligns each reconstruction to the motion capture with a Sim(3) transform (scale, rotation, translation). The transform is fitted by least squares, using Umeyama's closed-form solution, between the estimated and ground-truth camera centres of all 146 registered images, both devices together. The ground-truth centres are the motion-capture rig poses combined with the published camera–IMU calibration.
+Against the ground truth (local runs, `outputs/demo/eval.json`; [docs/demo/eval.json](docs/demo/eval.json) is from one of them). SfM has no metric scale and an arbitrary world frame, so `scripts/eval_tumvi.py` first aligns each reconstruction to the motion capture with a Sim(3) transform (scale, rotation, translation). The transform is fitted by least squares, using Umeyama's closed-form solution, between the estimated and ground-truth camera centres of all 146 registered images, both devices together. The ground-truth centres are the motion-capture rig poses combined with the published camera–IMU calibration.
 - **Camera centres vs motion capture:** RMSE 1.63–1.74 cm, median 1.08–1.12 cm, after the Sim(3) alignment.
 - **Focal length vs the published calibration:** within 0.30–0.34 % (cam0) and 0.22–0.23 % (cam1), compared directly with no alignment. The principal point is kept at the image centre (COLMAP's default) and is not estimated.
 - **Two devices in one frame:** at the 73 timestamps where both cameras registered, the recovered camera-to-camera offset has a median of 10.86–10.88 cm, against the calibrated 10.11 cm (median absolute error 0.75–0.77 cm). The offset is converted from SfM units to metres with the scale of the same Sim(3) fit. That scale comes from the whole trajectory, not from the rig, so the figure checks that the two devices are placed consistently within one reconstruction; it is not an independent metric measurement of the rig. The median relative-rotation error is 0.74–0.75°; it does not depend on the alignment.
@@ -102,7 +102,14 @@ Against the ground truth (local runs, `outputs/demo/eval.json`). SfM has no metr
 
 ## How to run
 
-Requirements: Python 3.11+, COLMAP on `PATH` (e.g. `brew install colmap` or `apt install colmap`), and curl. Docker is needed only for the server stack.
+**Quick look (no download).** [docs/demo](docs/demo/) holds the output of one demo run: the sparse point cloud, the camera poses of both devices, and the ground-truth metrics (`eval.json`). From a clone, the viewer opens it without the dataset, COLMAP or any install; the page only loads three.js from a CDN:
+
+```bash
+python3 -m http.server 8080
+# open http://localhost:8080/viewer/?ply=/docs/demo/sparse.ply&frustums=/docs/demo/frustums.json
+```
+
+Everything else needs Python 3.11+, COLMAP on `PATH` (e.g. `brew install colmap` or `apt install colmap`), and curl. Docker is needed only for the server stack.
 
 ```bash
 python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev]"   # or: make install PYTHON=python3.12
@@ -113,6 +120,7 @@ python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev]"   # or: make insta
 
 ```bash
 PYTHON=.venv/bin/python bash scripts/run_demo.sh                  # or: make demo
+.venv/bin/python scripts/make_demo_gif.py                         # optional: the animation above for your run (needs ffmpeg)
 .venv/bin/python -m http.server 8080
 # open http://localhost:8080/viewer/?ply=/outputs/demo/sparse.ply&frustums=/outputs/demo/frustums.json
 ```
@@ -152,9 +160,10 @@ src/vouch_recon/        COLMAP orchestration, pairing, model I/O, export, alignm
 src/vouch_server/       FastAPI app, PostGIS models + migration, storage, live channel, Celery worker
 clients/swift/          Swift reference of the binding + vector check
 viewer/                 static three.js viewer
-scripts/                demo data fetch/prepare, local demo, ground-truth evaluation, stack end-to-end check
+scripts/                demo data fetch/prepare, local demo, ground-truth evaluation, demo animation, stack end-to-end check
 tests/                  unit tests, golden vectors, COLMAP integration test
 docs/                   capture-binding spec, architecture notes, OpenAPI schema, images
+docs/demo/              output of one demo run (sparse cloud, camera poses, metrics) for the viewer
 ```
 
 ## Context
@@ -169,6 +178,6 @@ Mohamad Hagog: reconstruction pipeline (COLMAP SfM orchestration, 3D Gaussian Sp
 
 ## Data and third-party software
 
-- **Demo data.** TUM VI benchmark (Schubert et al., "The TUM VI Benchmark for Evaluating Visual-Inertial Odometry", IROS 2018), CC BY 4.0. It is downloaded at run time and not redistributed; `docs/img/demo_two_cameras.png` is derived from it.
+- **Demo data.** TUM VI benchmark ([dataset page](https://cvg.cit.tum.de/data/datasets/visual-inertial-dataset); Schubert et al., "The TUM VI Benchmark for Evaluating Visual-Inertial Odometry", IROS 2018), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The dataset is downloaded at run time and not redistributed. Derived from it and included here: `docs/img/demo_two_cameras.gif` (selected room4 frames, downscaled and brightened, next to renders of the reconstruction) and `docs/demo/` (a reconstruction this repo's pipeline computed from selected frames).
 - **Dependencies.** COLMAP (BSD-3-Clause) is called as a binary. three.js and GaussianSplats3D (both MIT) are loaded by the viewer from a CDN at pinned versions. Python dependencies are listed in `pyproject.toml`.
 - **Splat trainer.** The reference 3D Gaussian Splatting implementation used for the earlier captures has a non-commercial licence and is not included. Check the licence of any trainer you plug in.
